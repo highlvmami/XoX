@@ -1,0 +1,65 @@
+name: Test ve Windows derleme
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sistem paketleri (sanal ekran)
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgl1 libegl1 libxrandr2 libxcursor1 libxi6
+      - name: Bağımlılıklar
+        run: pip install -r requirements.txt pytest
+      - name: Test case'ler
+        run: python -m pytest -v
+      - name: 3D oyun duman testi (3 mod)
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" python tests/oyun_duman_testi.py
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bağımlılıklar
+        run: pip install -r requirements.txt pytest pyinstaller
+      - name: Test case'ler
+        run: python -m pytest -v
+      - name: XOX.exe derle
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name XOX --icon xox.ico
+          --add-data "xox.ico;." --collect-all ursina --collect-all panda3d --collect-all direct
+          xox_3d.py
+      - name: Exe duman testi
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\XOX.exe -ArgumentList "--duman-testi", "$PWD\duman.txt" -Wait -PassThru
+          Get-Content duman.txt
+          if (-not (Select-String -Path duman.txt -Pattern "tamam")) { exit 1 }
+      - name: Sürüm
+        id: surum
+        shell: bash
+        run: echo "v=$(python -c 'import xox; print(xox.__version__)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XOX
+          path: dist/XOX.exe
+      - name: Release yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.surum.outputs.v }}
+          name: XOX 3D v${{ steps.surum.outputs.v }}
+          make_latest: true
+          files: dist/XOX.exe

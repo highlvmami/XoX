@@ -1,0 +1,81 @@
+"""3D oyunu gerçek pencerede açıp üç modu baştan sona oynatan duman testi.
+
+Linux'ta sanal ekranla çalıştırılır:  xvfb-run python tests/oyun_duman_testi.py
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ursina import Ursina, application, color, window  # noqa: E402
+
+from xox import ses  # noqa: E402
+from xox import uygulama as U  # noqa: E402
+from xox.ag import Istemci  # noqa: E402
+from xox.sahne import isiklari_kur  # noqa: E402
+
+app = Ursina(size=(960, 540), development_mode=False)
+window.color = color.hex("#1B1E2B")
+isiklari_kur()
+ses.yukle()
+u = U.Uygulama()
+
+
+def adim(n=1):
+    for _ in range(n):
+        app.step()
+
+
+def bekle(kosul, en_fazla=3000):
+    for _ in range(en_fazla):
+        if kosul():
+            return
+        app.step()
+    raise AssertionError("koşul gerçekleşmedi")
+
+
+adim(5)
+assert u.menu.enabled
+
+# 1) 2 kişilik: X üst satırı tamamlar, kamera her hamleden sonra karşı koltuğa geçer
+u.oyunu_baslat(U.IKI_KISI)
+for kare in (0, 4, 1, 5, 2):
+    koltuk = u.oyun.sira
+    u.tikla(kare)
+    bekle(lambda: not u.animasyon and u.kamera_aci == u.kamera_aci_hedef)
+    if not u.oyun.bitti:
+        assert u.kamera_koltugu() != koltuk
+assert u.oyun.kazanan == "X" and u.skor["X"] == 1
+assert u.kutlama is not None and u.karakter["X"].dans
+assert len(u.murekkep.parcalar) > 20
+adim(30)
+print("2 kişilik mod: tamam")
+
+# 2) Bot: oyuncu X oynar, bot cevap verir
+u.menuye_don()
+u.zorluk = "Zor"
+u.oyunu_baslat(U.BOT)
+u.tikla(4)
+bekle(lambda: u.oyun.tahta.count("O") == 1 and not u.animasyon)
+assert u.oyun.sira == "X"
+print("Bot modu: tamam")
+
+# 3) Ağ: oda aç, aynı bilgisayardan bir istemci katılır, hamleler karşılıklı iletilir
+u.menuye_don()
+u.oda_ac()
+rakip = Istemci()
+rakip.baglan("127.0.0.1", 5050)
+bekle(lambda: u.mod == U.AG)
+assert rakip.gelenler.get(timeout=2)["tip"] == "ayar"
+u.tikla(4)
+assert rakip.gelenler.get(timeout=2) == {"tip": "hamle", "kare": 4}
+bekle(lambda: not u.animasyon)
+rakip.gonder({"tip": "hamle", "kare": 0})
+bekle(lambda: u.oyun.tahta[0] == "O" and not u.animasyon)
+rakip.kapat()
+bekle(lambda: u.mod is None)
+print("Ağ modu: tamam")
+
+print("Oyun duman testi geçti")
+application.quit()

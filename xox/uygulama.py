@@ -1,0 +1,621 @@
+"""XOX 3D ana uygulaması: menü, oyun akışı, kamera, zaman modu, ağ ve güncelleme."""
+
+import math
+import sys
+import threading
+
+from panda3d.core import Point3, loadPrcFileData
+from panda3d.core import Vec3 as PVec3
+
+loadPrcFileData("", "audio-library-name p3openal_audio")
+
+from ursina import (Button, Entity, InputField, Text, Ursina, Vec3, application, camera,  # noqa: E402
+                    color, destroy, invoke, mouse, time, window)
+
+from . import __version__, guncelleme, ses  # noqa: E402
+from .ag import VARSAYILAN_PORT, Istemci, Sunucu, yerel_ip  # noqa: E402
+from .cizim import TAHTA_Y  # noqa: E402
+from .kutlama import Kutlama  # noqa: E402
+from .oyun import Oyun  # noqa: E402
+from .sahne import (OYUNCU_RENK, CizimAnimasyonu, Hucreler, Karakter, Murekkep, Oda,  # noqa: E402
+                    isiklari_kur, karakter_dinlenmeye_al)
+from .yapay_zeka import ORTA, ZORLUKLAR, hamle_sec  # noqa: E402
+
+ZAMAN_SINIRI = 10
+BOT, IKI_KISI, AG = "bot", "iki_kisi", "ag"
+
+MAVI = color.hex("#3B5BDB")
+TURUNCU = color.hex("#E8590C")
+YESIL = color.hex("#2F9E44")
+KOYU = color.hex("#1B1E2B")
+PANEL = color.rgba(0.08, 0.09, 0.14, 0.82)
+
+
+def kameraya_bak(hedef):
+    """Kamerayı yana yatırmadan (dünyanın yukarı yönünü koruyarak) hedefe çevirir."""
+    camera.lookAt(Point3(*hedef), PVec3(0, 1, 0))
+
+
+def rakip(isaret):
+    return "O" if isaret == "X" else "X"
+
+
+def dugme(metin, y, renk=MAVI, x=0, genislik=0.46, parent=None, on_click=None):
+    b = Button(parent=parent or camera.ui, text=metin, scale=(genislik, 0.072), position=(x, y),
+               color=renk, highlight_color=renk.tint(0.15), pressed_color=renk.tint(-0.15),
+               radius=0.3)
+    if on_click is not None:
+        b.on_click = on_click
+    if b.text_entity is not None:
+        b.text_entity.scale *= 0.95
+    return b
+
+
+class Bildirim(Text):
+    """Ekranın ortasında beliren ve kaybolan kısa mesaj (aynı anda tek bildirim)."""
+
+    son = None
+
+    def __init__(self, metin, renk=color.white, sure=2.2):
+        if Bildirim.son is not None:
+            destroy(Bildirim.son)
+        super().__init__(text=metin, origin=(0, 0), y=-0.02, scale=1.5, color=renk,
+                         parent=camera.ui, background=True)
+        self.background.color = color.rgba(0, 0, 0, 0.6)
+        Bildirim.son = self
+        invoke(self._kapat, delay=sure)
+
+    def _kapat(self):
+        if Bildirim.son is self:
+            Bildirim.son = None
+        destroy(self)
+
+
+class Menu(Entity):
+    def __init__(self, uygulama):
+        super().__init__(parent=camera.ui)
+        self.u = uygulama
+        Entity(parent=self, model="quad", scale=(0.62, 0.98), x=-0.52, color=PANEL)
+        Text(parent=self, text="XOX", x=-0.52, y=0.39, origin=(0, 0), scale=4.2, color=color.white)
+        Text(parent=self, text="3D", x=-0.34, y=0.42, origin=(0, 0), scale=1.6, color=color.hex("#FCC419"))
+        Text(parent=self, text="Karşılıklı Tic-Tac-Toe", x=-0.52, y=0.31, origin=(0, 0), scale=0.95,
+             color=color.light_gray)
+
+        x = -0.52
+        self.bot = dugme("Botla Oyna", 0.2, MAVI, x, parent=self, on_click=lambda: self.u.oyunu_baslat(BOT))
+        self.zorluk = dugme("Bot zorluğu", 0.115, color.hex("#364FC7").tint(-0.2), x, genislik=0.46, parent=self,
+                            on_click=self.zorluk_degistir)
+        self.iki = dugme("2 Kişilik (aynı bilgisayar)", 0.02, color.hex("#7048E8"), x, parent=self,
+                         on_click=lambda: self.u.oyunu_baslat(IKI_KISI))
+        self.oda_ac = dugme("Oda Aç", -0.075, YESIL, x, parent=self, on_click=self.u.oda_ac)
+        self.katil = dugme("Odaya Katıl", -0.17, color.hex("#0C8599"), x, parent=self, on_click=self.katil_ac)
+        self.zaman = dugme("Zaman modu", -0.265, color.hex("#495057"), x, parent=self, on_click=self.zaman_degistir)
+        self.cikis = dugme("Çıkış", -0.38, color.hex("#C92A2A"), x, genislik=0.22, parent=self,
+                           on_click=application.quit)
+        Text(parent=self, text=f"v{__version__}", position=(0.84, -0.47), origin=(1, 0), scale=0.8,
+             color=color.light_gray)
+        self.surum_yazi = Text(parent=self, text="Güncellemeler kontrol ediliyor…", position=(-0.84, -0.47),
+                               origin=(-1, 0), scale=0.8, color=color.light_gray)
+
+        # odaya katıl paneli
+        self.katil_panel = Entity(parent=self, enabled=False)
+        Entity(parent=self.katil_panel, model="quad", scale=(0.62, 0.36), position=(0.22, 0), color=PANEL)
+        Text(parent=self.katil_panel, text="Odaya Katıl", position=(0.22, 0.13), origin=(0, 0), scale=1.4)
+        Text(parent=self.katil_panel, text="Odayı açan bilgisayarın IP adresi:", position=(0.22, 0.07),
+             origin=(0, 0), scale=0.9, color=color.light_gray)
+        self.ip = InputField(parent=self.katil_panel, default_value="192.168.", position=(0.22, 0.0),
+                             scale=(0.5, 0.06), limit_content_to="0123456789.")
+        dugme("Bağlan", -0.1, YESIL, 0.1, genislik=0.22, parent=self.katil_panel,
+              on_click=lambda: self.u.odaya_katil(self.ip.text.strip()))
+        dugme("Vazgeç", -0.1, color.hex("#495057"), 0.34, genislik=0.22, parent=self.katil_panel,
+              on_click=lambda: setattr(self.katil_panel, "enabled", False))
+
+        # güncelleme paneli
+        self.guncelleme_panel = Entity(parent=self, enabled=False)
+        self.yazilari_guncelle()
+
+    def yazilari_guncelle(self):
+        self.zorluk.text = f"Bot zorluğu: {self.u.zorluk}"
+        self.zaman.text = f"Zaman modu: {'AÇIK (10 sn)' if self.u.zaman_modu else 'Kapalı'}"
+
+    def zorluk_degistir(self):
+        i = ZORLUKLAR.index(self.u.zorluk)
+        self.u.zorluk = ZORLUKLAR[(i + 1) % len(ZORLUKLAR)]
+        self.yazilari_guncelle()
+
+    def zaman_degistir(self):
+        self.u.zaman_modu = not self.u.zaman_modu
+        self.yazilari_guncelle()
+
+    def katil_ac(self):
+        self.katil_panel.enabled = True
+
+    def guncelleme_goster(self, surum, adres):
+        p = self.guncelleme_panel
+        for c in list(p.children):
+            destroy(c)
+        p.enabled = True
+        Entity(parent=p, model="quad", scale=(0.66, 0.3), position=(0.24, 0.3), color=color.hex("#2B8A3E").tint(-0.3))
+        Text(parent=p, text=f"Yeni sürüm hazır: {surum}", position=(0.24, 0.39), origin=(0, 0), scale=1.3)
+        self.ilerleme = Text(parent=p, text=f"Şu anki sürüm v{__version__}", position=(0.24, 0.33), origin=(0, 0),
+                             scale=0.9, color=color.light_gray)
+        dugme("Şimdi Güncelle", 0.24, YESIL, 0.11, genislik=0.28, parent=p,
+              on_click=lambda: self.u.guncelle(adres))
+        dugme("Sonra", 0.24, color.hex("#495057"), 0.42, genislik=0.2, parent=p,
+              on_click=lambda: setattr(p, "enabled", False))
+
+
+class Hud(Entity):
+    def __init__(self):
+        super().__init__(parent=camera.ui)
+        Entity(parent=self, model="quad", scale=(2, 0.13), y=0.44, color=color.rgba(0.05, 0.06, 0.1, 0.72))
+        self.durum = Text(parent=self, text="", y=0.44, origin=(0, 0), scale=1.7, color=color.white)
+        self.durum.background = False
+        self.sure_arka = Entity(parent=self, model="circle", scale=0.12, position=(0.78, 0.28),
+                                color=color.rgba(0, 0, 0, 0.5))
+        self.sure = Text(parent=self, text="", position=(0.78, 0.28), origin=(0, 0), scale=2.4)
+        self.skor = Text(parent=self, text="", position=(-0.86, 0.36), origin=(-1, 0.5), scale=1.1)
+        self.menu_dugme = dugme("Menü (Esc)", 0.44, color.hex("#495057"), 0.76, genislik=0.2, parent=self)
+        self.son_panel = Entity(parent=self, enabled=False)
+        self.sonuc = Text(parent=self.son_panel, text="", y=0.2, origin=(0, 0), scale=5)
+        self.tekrar = dugme("Tekrar Oyna", -0.4, YESIL, -0.13, genislik=0.24, parent=self.son_panel)
+        self.ana_menu = dugme("Ana Menü", -0.4, color.hex("#495057"), 0.13, genislik=0.24, parent=self.son_panel)
+        self.zaman = 0
+
+    def sure_goster(self, kalan):
+        if kalan is None:
+            self.sure.text = ""
+            self.sure_arka.enabled = False
+            return
+        self.sure_arka.enabled = True
+        self.sure.text = str(max(0, math.ceil(kalan)))
+        self.sure.color = color.hex("#FF6B6B") if kalan <= 3 else color.white
+
+    def update(self):
+        self.zaman += time.dt
+        if self.son_panel.enabled:
+            s = 5 + math.sin(self.zaman * 6) * 0.35
+            self.sonuc.scale = s
+            if getattr(self, "gokkusagi", False):
+                self.sonuc.color = color.hsv((self.zaman * 120) % 360, 0.7, 1)
+
+
+class Uygulama(Entity):
+    def __init__(self):
+        super().__init__()
+        self.zorluk = ORTA
+        self.zaman_modu = False
+        self.mod = None
+        self.oda = Oda()
+        self.hucreler = Hucreler()
+        self.murekkep = Murekkep()
+        self.karakter = {"X": Karakter("X"), "O": Karakter("O")}
+        self.hud = Hud()
+        self.hud.enabled = False
+        self.hud.menu_dugme.on_click = self.menuye_don
+        self.hud.tekrar.on_click = self.tekrar_iste
+        self.hud.ana_menu.on_click = self.menuye_don
+        self.menu = Menu(self)
+        self.baglanti = None
+        self.bekleme_paneli = None
+        self.kutlama = None
+        self.animasyon = False
+        self.bekleyen = []
+        self.oyun = None
+        self.kalan = None
+        self.kamera_aci = 0.0
+        self.kamera_aci_hedef = 0.0
+        self.menu_acisi = 0
+        self.skor = {"X": 0, "O": 0, "B": 0}
+        self.baslayan = "X"
+        self._guncelleme = None
+        self._baglanma_sonucu = None
+        self.menuye_don()
+        guncelleme.arka_planda_kontrol_et(lambda s, a: setattr(self, "_guncelleme", (s, a)))
+        invoke(self._guncelleme_yok_mu, delay=8)
+
+    # ------------------------------------------------------------ menü / modlar
+    def _guncelleme_yok_mu(self):
+        if self._guncelleme is None and self.menu.surum_yazi:
+            self.menu.surum_yazi.text = "Oyun güncel"
+
+    def menuye_don(self):
+        self._baglantiyi_kapat()
+        self._kutlamayi_kaldir()
+        self.mod = None
+        self.oyun = None
+        self.animasyon = False
+        self.kalan = None
+        for k in self.karakter.values():
+            k.dans = k.uzgun = False
+            k.kafayi_gizle(False)
+            karakter_dinlenmeye_al(k)
+        self.murekkep.temizle()
+        self.hud.enabled = False
+        self.hud.son_panel.enabled = False
+        self.hucreler.vurgula(None)
+        self.menu.enabled = True
+        self.menu.katil_panel.enabled = False
+        camera.fov = 60
+
+    def oyunu_baslat(self, mod, benim=None):
+        ses.cal("tikla")
+        self.menu.enabled = False
+        self.mod = mod
+        self.benim = benim or "X"
+        self.skor = {"X": 0, "O": 0, "B": 0}
+        self.baslayan = "X"
+        self.hud.enabled = True
+        camera.fov = 80
+        self.yeni_el()
+
+    def oda_ac(self):
+        ses.cal("tikla")
+        try:
+            sunucu = Sunucu(VARSAYILAN_PORT)
+        except OSError as hata:
+            Bildirim(f"Oda açılamadı (port {VARSAYILAN_PORT} kullanımda olabilir)\n{hata}", color.hex("#FF8787"), 4)
+            return
+        sunucu.baglanti_bekle()
+        self.baglanti = sunucu
+        self.menu.enabled = False
+        self._bekleme_goster(f"Oda açıldı!\n\nArkadaşın 'Odaya Katıl' deyip şu IP'yi yazsın:\n\n"
+                             f"{yerel_ip()}\n\n(Port {VARSAYILAN_PORT}, aynı ağda olmalısınız)\n\nRakip bekleniyor…")
+
+    def odaya_katil(self, ip):
+        ses.cal("tikla")
+        if not ip or ip.count(".") != 3:
+            Bildirim("Geçerli bir IP adresi yazın (ör. 192.168.1.25)", color.hex("#FF8787"))
+            return
+        self.menu.enabled = False
+        self._bekleme_goster(f"{ip} adresine bağlanılıyor…")
+        istemci = Istemci()
+
+        def baglan():
+            try:
+                istemci.baglan(ip, VARSAYILAN_PORT)
+                self._baglanma_sonucu = ("tamam", istemci)
+            except OSError as hata:
+                self._baglanma_sonucu = ("hata", hata)
+        threading.Thread(target=baglan, daemon=True).start()
+
+    def _bekleme_goster(self, metin):
+        self._bekleme_kapat()
+        p = Entity(parent=camera.ui)
+        Entity(parent=p, model="quad", scale=(0.9, 0.6), color=PANEL)
+        Text(parent=p, text=metin, origin=(0, 0), y=0.05, scale=1.15, color=color.white)
+        dugme("Vazgeç", -0.22, color.hex("#C92A2A"), 0, genislik=0.22, parent=p, on_click=self.menuye_don)
+        self.bekleme_paneli = p
+
+    def _bekleme_kapat(self):
+        if self.bekleme_paneli is not None:
+            destroy(self.bekleme_paneli)
+            self.bekleme_paneli = None
+
+    def _baglantiyi_kapat(self):
+        self._bekleme_kapat()
+        if self.baglanti is not None:
+            self.baglanti.gonder({"tip": "cikis"}) if self.baglanti.sock else None
+            self.baglanti.kapat()
+            self.baglanti = None
+
+    def _kutlamayi_kaldir(self):
+        if self.kutlama is not None:
+            self.kutlama.temizle()
+            self.kutlama = None
+
+    # ------------------------------------------------------------ oyun akışı
+    def yeni_el(self):
+        self._kutlamayi_kaldir()
+        self.murekkep.temizle()
+        self.hud.son_panel.enabled = False
+        self.oyun = Oyun(baslayan=self.baslayan)
+        self.baslayan = rakip(self.baslayan)
+        self.animasyon = False
+        self.bekleyen = []
+        for k in self.karakter.values():
+            k.dans = k.uzgun = False
+            karakter_dinlenmeye_al(k)
+        self.kamerayi_yerlestir(anlik=True)
+        self.tur_basla()
+
+    def kamera_koltugu(self):
+        if self.mod == IKI_KISI:
+            return self.oyun.sira
+        return self.benim
+
+    def kamerayi_yerlestir(self, anlik=False):
+        koltuk = self.kamera_koltugu()
+        for isaret, k in self.karakter.items():
+            k.kafayi_gizle(isaret == koltuk)
+        self.kamera_aci_hedef = 0.0 if koltuk == "X" else 180.0
+        if anlik:
+            self.kamera_aci = self.kamera_aci_hedef
+            self._kamerayi_aciya_koy()
+
+    def _kamerayi_aciya_koy(self):
+        """Kamera masanın etrafında döner: 0 derece X'in koltuğu, 180 derece O'nun koltuğu."""
+        a = math.radians(self.kamera_aci)
+        ilerleme = abs(self.kamera_aci) / 180.0
+        bombe = math.sin(ilerleme * math.pi) * (0 if self.kamera_aci in (0.0, 180.0) else 0.35)
+
+        def dondur(x, y, z):
+            return Vec3(x * math.cos(a) + z * math.sin(a), y, -x * math.sin(a) + z * math.cos(a))
+        goz = dondur(0, 1.52, -0.92) + Vec3(0, bombe, 0)
+        bak = dondur(0, 0.99, 0.3)
+        camera.position = goz
+        kameraya_bak(bak)
+
+    def kontrol_bende(self):
+        """Şu an sırası gelen oyuncuyu bu bilgisayardaki kişi mi oynuyor?"""
+        if self.oyun is None or self.oyun.bitti or self.animasyon:
+            return False
+        if self.mod == IKI_KISI:
+            return True
+        return self.oyun.sira == self.benim
+
+    def tur_basla(self):
+        self.kalan = ZAMAN_SINIRI if self.zaman_modu else None
+        self.durum_yaz()
+        if self.mod == BOT and self.oyun.sira != self.benim and not self.oyun.bitti:
+            invoke(self.bot_oyna, delay=0.8)
+
+    def durum_yaz(self):
+        s = self.oyun.sira
+        if self.mod == IKI_KISI:
+            yazi = f"Sıra: {s} oyuncusu"
+        elif s == self.benim:
+            yazi = f"Sıra sende ({s})"
+        elif self.mod == BOT:
+            yazi = "Bot düşünüyor…"
+        else:
+            yazi = f"Rakip düşünüyor… ({s})"
+        self.hud.durum.text = yazi
+        self.hud.durum.color = color.hex("#91A7FF") if s == "X" else color.hex("#FFA94D")
+        adlar = {"X": "X", "O": "O"}
+        if self.mod == BOT:
+            adlar = {self.benim: "Sen", rakip(self.benim): "Bot"}
+        elif self.mod == AG:
+            adlar = {self.benim: "Sen", rakip(self.benim): "Rakip"}
+        self.hud.skor.text = (f"{adlar['X']} (X): {self.skor['X']}\n{adlar['O']} (O): {self.skor['O']}\n"
+                              f"Berabere: {self.skor['B']}")
+
+    def bot_oyna(self):
+        if self.mod != BOT or self.oyun is None or self.oyun.bitti or self.animasyon:
+            return
+        if self.oyun.sira == self.benim:
+            return
+        self.hamle_baslat(hamle_sec(self.oyun.tahta, self.oyun.sira, self.zorluk))
+
+    def tikla(self, kare):
+        if not self.kontrol_bende() or self.oyun.tahta[kare]:
+            return
+        if self.mod == AG:
+            self.baglanti.gonder({"tip": "hamle", "kare": kare})
+        self.hamle_baslat(kare)
+
+    def hamle_baslat(self, kare):
+        isaret = self.oyun.sira
+        self.oyun.hamle_yap(kare)
+        self.animasyon = True
+        self.kalan = None
+        self.hucreler.vurgula(None)
+        ses.cal("kalem", 0.6, dongu=True)
+        self.hud.durum.text = "Sen çiziyorsun…" if (self.mod != IKI_KISI and isaret == self.benim) else \
+            f"{isaret} çiziyor…"
+        CizimAnimasyonu(self.karakter[isaret], self.murekkep, kare, isaret, self.hamle_bitti)
+
+    def hamle_bitti(self):
+        ses.durdur("kalem")
+        self.animasyon = False
+        if self.oyun.bitti:
+            self.el_bitti()
+            return
+        if self.mod == IKI_KISI:
+            self.kamerayi_yerlestir()
+        self.tur_basla()
+        if self.bekleyen:
+            self.mesaj_isle(self.bekleyen.pop(0))
+
+    def sure_doldu(self):
+        kaybeden = self.oyun.sira
+        self.oyun.sure_doldu()
+        if self.mod == AG:
+            self.baglanti.gonder({"tip": "pas"})
+        Bildirim(f"Süre doldu! {kaybeden} hamle hakkını kaybetti", color.hex("#FFA94D"))
+        if self.mod == IKI_KISI:
+            self.kamerayi_yerlestir()
+        self.tur_basla()
+
+    def el_bitti(self):
+        self.kalan = None
+        kazanan = self.oyun.kazanan
+        hud = self.hud
+        hud.gokkusagi = False
+        if kazanan:
+            self.skor[kazanan] += 1
+            kazandim = self.mod == IKI_KISI or kazanan == self.benim
+            self.karakter[kazanan].dans = True
+            self.karakter[rakip(kazanan)].uzgun = True
+            self.kutlama = Kutlama(self.oyun.kazanan_hat, OYUNCU_RENK[kazanan], buyuk=kazandim)
+            if self.mod == IKI_KISI:
+                hud.sonuc.text, hud.gokkusagi = f"{kazanan} KAZANDI!", True
+            elif kazandim:
+                hud.sonuc.text, hud.gokkusagi = "KAZANDIN!", True
+            else:
+                hud.sonuc.text = "KAYBETTİN"
+                hud.sonuc.color = color.hex("#FF6B6B")
+                ses.cal("kaybet", 0.6)
+        else:
+            self.skor["B"] += 1
+            hud.sonuc.text = "BERABERE"
+            hud.sonuc.color = color.hex("#FFE066")
+        self.durum_yaz()
+        hud.durum.text = "El bitti"
+        hud.son_panel.enabled = True
+        hud.tekrar.enabled = False
+        invoke(setattr, hud.tekrar, "enabled", True, delay=1.2)
+
+    def tekrar_iste(self):
+        ses.cal("tikla")
+        if self.mod == AG:
+            if self.baglanti is None:
+                return
+            self.baglanti.gonder({"tip": "yeniden"})
+        self.yeni_el()
+
+    # ------------------------------------------------------------ ağ mesajları
+    def mesaj_isle(self, m):
+        tip = m.get("tip")
+        if tip == "baglandi":  # sunucu tarafı
+            self.baglanti.gonder({"tip": "ayar", "zaman": self.zaman_modu})
+            self._bekleme_kapat()
+            Bildirim("Rakip bağlandı! Sen X'sin, iyi oyunlar", color.hex("#8CE99A"))
+            self.oyunu_baslat(AG, benim="X")
+        elif tip == "ayar":  # istemci tarafı
+            self.zaman_modu = bool(m.get("zaman"))
+            self.menu.yazilari_guncelle()
+            self._bekleme_kapat()
+            Bildirim("Odaya katıldın! Sen O'sun, iyi oyunlar", color.hex("#8CE99A"))
+            self.oyunu_baslat(AG, benim="O")
+        elif self.oyun is None:
+            return
+        elif self.animasyon and tip in ("hamle", "pas", "yeniden"):
+            self.bekleyen.append(m)
+        elif tip == "hamle" and not self.oyun.bitti and self.oyun.sira != self.benim:
+            kare = int(m["kare"])
+            if 0 <= kare <= 8 and not self.oyun.tahta[kare]:
+                self.hamle_baslat(kare)
+        elif tip == "pas" and not self.oyun.bitti and self.oyun.sira != self.benim:
+            self.oyun.sure_doldu()
+            Bildirim("Rakibin süresi doldu, sıra sende!", color.hex("#8CE99A"))
+            self.tur_basla()
+        elif tip == "yeniden":
+            self.yeni_el()
+        elif tip in ("koptu", "cikis"):
+            Bildirim("Rakip oyundan ayrıldı", color.hex("#FF8787"), 3)
+            self.baglanti.kapat()
+            self.baglanti = None
+            invoke(self.menuye_don, delay=2.5)
+
+    # ------------------------------------------------------------ güncelleme
+    def guncelle(self, adres):
+        self.menu.ilerleme.text = "İndiriliyor… %0"
+
+        def indir():
+            try:
+                guncelleme.indir_ve_baslat(adres, lambda o: setattr(self.menu.ilerleme, "text",
+                                                                    f"İndiriliyor… %{int(o * 100)}"))
+                self._guncelleme = "kapat"
+            except Exception as hata:
+                guncelleme.log(f"indirme hatası: {hata}")
+                self._guncelleme = ("hata", str(hata))
+        threading.Thread(target=indir, daemon=True).start()
+
+    # ------------------------------------------------------------ kare döngüsü
+    def update(self):
+        if self._guncelleme is not None:
+            g, self._guncelleme = self._guncelleme, False
+            if g == "kapat":
+                application.quit()
+            elif isinstance(g, tuple) and g[0] == "hata":
+                self.menu.ilerleme.text = "İndirilemedi, sonra tekrar dene"
+            elif isinstance(g, tuple):
+                self.menu.surum_yazi.text = f"Yeni sürüm var: {g[0]}"
+                self.menu.guncelleme_goster(*g)
+
+        if self._baglanma_sonucu is not None:
+            durum, veri = self._baglanma_sonucu
+            self._baglanma_sonucu = None
+            if durum == "tamam":
+                self.baglanti = veri
+                self._bekleme_goster("Bağlandı! Oyun başlıyor…")
+            else:
+                self.menuye_don()
+                Bildirim(f"Bağlanılamadı. IP doğru mu, oda açık mı?\n{veri}", color.hex("#FF8787"), 4)
+
+        if self.baglanti is not None:
+            while not self.baglanti.gelenler.empty():
+                self.mesaj_isle(self.baglanti.gelenler.get())
+                if self.baglanti is None:
+                    break
+
+        if self.mod is None:  # menüde sinematik kamera
+            self.menu_acisi += time.dt * 8
+            a = math.radians(self.menu_acisi)
+            camera.position = (math.sin(a) * 2.6, 1.9, math.cos(a) * 2.6)
+            kameraya_bak(Vec3(0, 0.9, 0))
+            return
+
+        if self.kamera_aci != self.kamera_aci_hedef:
+            fark = self.kamera_aci_hedef - self.kamera_aci
+            adim = math.copysign(min(abs(fark), 200 * time.dt), fark)
+            self.kamera_aci += adim
+        self._kamerayi_aciya_koy()
+
+        # fareyle kare seçme
+        if self.kontrol_bende():
+            h = mouse.hovered_entity
+            kare = getattr(h, "kare", None)
+            self.hucreler.vurgula(kare if kare is not None and not self.oyun.tahta[kare] else None)
+        else:
+            self.hucreler.vurgula(None)
+
+        # zaman modu
+        if self.kalan is not None and not self.animasyon and self.oyun and not self.oyun.bitti:
+            onceki = self.kalan
+            self.kalan -= time.dt
+            if math.ceil(self.kalan) != math.ceil(onceki) and self.kalan <= 3 and self.kalan > 0:
+                ses.cal("tik", 0.5)
+            self.hud.sure_goster(self.kalan)
+            if self.kalan <= 0:
+                bende = self.mod == IKI_KISI or self.oyun.sira == self.benim
+                if bende:
+                    self.sure_doldu()
+                else:
+                    self.kalan = 0  # rakibin 'pas' mesajını bekle
+        else:
+            self.hud.sure_goster(self.kalan if self.kalan is not None and self.oyun and not self.oyun.bitti
+                                 else None)
+
+    def input(self, tus):
+        if tus == "left mouse down" and self.mod is not None:
+            kare = getattr(mouse.hovered_entity, "kare", None)
+            if kare is not None:
+                self.tikla(kare)
+        elif tus == "escape" and self.mod is not None:
+            self.menuye_don()
+
+
+def duman_testi(cikti):
+    """Paketlenmiş exe'nin modülleri ve sesleri yükleyebildiğini doğrular (CI'da kullanılır)."""
+    import os
+    import tempfile
+    import panda3d.core  # noqa: F401
+    import ursina  # noqa: F401
+    from . import kutlama, sahne  # noqa: F401
+    ses._uret(tempfile.mkdtemp())
+    with open(cikti, "w", encoding="utf-8") as f:
+        f.write(f"XOX {__version__} tamam {os.path.basename(sys.executable)}")
+
+
+def calistir():
+    if len(sys.argv) >= 4 and sys.argv[1] == "--guncellemeyi-uygula":
+        guncelleme.guncellemeyi_uygula(sys.argv[2], int(sys.argv[3]))
+        return
+    if len(sys.argv) >= 3 and sys.argv[1] == "--duman-testi":
+        duman_testi(sys.argv[2])
+        return
+    import os
+    from panda3d.core import Filename
+    kok = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ikon = Filename.fromOsSpecific(os.path.join(kok, "xox.ico")).getFullpath()
+    app = Ursina(title=f"XOX 3D  v{__version__}", icon=ikon, borderless=False, development_mode=False,
+                 size=(1280, 720), vsync=True)
+    window.color = color.hex("#1B1E2B")
+    window.exit_button.visible = False
+    window.fps_counter.enabled = False
+    isiklari_kur()
+    ses.yukle()
+    Uygulama()
+    app.run()
