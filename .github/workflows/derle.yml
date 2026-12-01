@@ -28,6 +28,7 @@ jobs:
   windows:
     needs: test
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,13 +46,15 @@ jobs:
       - name: Exe duman testi
         shell: pwsh
         run: |
-          $p = Start-Process dist\XOX.exe -ArgumentList "--duman-testi", "$PWD\duman.txt" -Wait -PassThru
+          $p = Start-Process dist\XOX.exe -ArgumentList "--duman-testi", "$PWD\duman.txt" -PassThru
+          $p.WaitForExit(120000) | Out-Null
           Get-Content duman.txt
           if (-not (Select-String -Path duman.txt -Pattern "tamam")) { exit 1 }
       - name: Güncelleme testi (indirme)
         shell: pwsh
         run: |
-          Start-Process dist\XOX.exe -ArgumentList "--indirme-testi", "$PWD\indirme.txt" -Wait
+          $p = Start-Process dist\XOX.exe -ArgumentList "--indirme-testi", "$PWD\indirme.txt" -PassThru
+          $p.WaitForExit(300000) | Out-Null
           Get-Content indirme.txt
           if (-not (Select-String -Path indirme.txt -Pattern "indirildi")) { exit 1 }
       - name: Güncelleme testi (eski exe'nin yerine geçme, Türkçe karakterli klasör)
@@ -62,8 +65,9 @@ jobs:
           $eski = Join-Path $klasor "XOX.exe"
           Set-Content -Path $eski -Value "eski surum"
           $bekleyen = Start-Process powershell -ArgumentList "-Command", "Start-Sleep 4" -PassThru
-          Start-Process dist\XOX.exe -ArgumentList "--guncellemeyi-uygula", "`"$eski`"", $bekleyen.Id -Wait
-          Start-Sleep 3
+          $g = Start-Process dist\XOX.exe -ArgumentList "--guncellemeyi-uygula", "`"$eski`"", $bekleyen.Id -PassThru
+          if (-not $g.WaitForExit(120000)) { Write-Error "güncelleyici bitmedi"; exit 1 }
+          Start-Sleep 5
           Get-Content "$env:USERPROFILE\XOX\guncelleme.log"
           $h1 = (Get-FileHash dist\XOX.exe).Hash
           $h2 = (Get-FileHash $eski).Hash
