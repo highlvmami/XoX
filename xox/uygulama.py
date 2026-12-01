@@ -12,7 +12,7 @@ loadPrcFileData("", "audio-library-name p3openal_audio")
 from ursina import (Button, Entity, InputField, Text, Ursina, Vec3, application, camera,  # noqa: E402
                     color, destroy, invoke, mouse, time, window)
 
-from . import __version__, guncelleme, ses  # noqa: E402
+from . import __version__, guncelleme, pencere, ses  # noqa: E402
 from .ag import VARSAYILAN_PORT, Istemci, Sunucu, yerel_ip  # noqa: E402
 from .cizim import TAHTA_Y  # noqa: E402
 from .kutlama import Kutlama  # noqa: E402
@@ -20,6 +20,8 @@ from .oyun import Oyun  # noqa: E402
 from .sahne import (OYUNCU_RENK, CizimAnimasyonu, Hucreler, Karakter, Murekkep, Oda,  # noqa: E402
                     isiklari_kur, karakter_dinlenmeye_al)
 from .yapay_zeka import ORTA, ZORLUKLAR, hamle_sec  # noqa: E402
+
+pencere.uygula()
 
 ZAMAN_SINIRI = 10
 BOT, IKI_KISI, AG = "bot", "iki_kisi", "ag"
@@ -607,7 +609,15 @@ def calistir():
         duman_testi(sys.argv[2])
         return
     import os
+    import traceback
     from panda3d.core import Filename
+
+    eski_kanca = sys.excepthook
+
+    def hatayi_kaydet(tur, deger, iz):
+        guncelleme.log("HATA " + "".join(traceback.format_exception(tur, deger, iz)))
+        eski_kanca(tur, deger, iz)
+    sys.excepthook = hatayi_kaydet
     kok = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ikon = Filename.fromOsSpecific(os.path.join(kok, "xox.ico")).getFullpath()
     app = Ursina(title=f"XOX 3D  v{__version__}", icon=ikon, borderless=False, development_mode=False,

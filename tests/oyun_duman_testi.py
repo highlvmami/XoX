@@ -77,5 +77,18 @@ rakip.kapat()
 bekle(lambda: u.mod is None)
 print("Ağ modu: tamam")
 
+# 4) Pencere küçültülüp açılınca oyun çökmemeli (v1.0.0'daki sıfıra bölme hatası)
+import xox.pencere as pencere  # noqa: E402
+from direct.showbase.MessengerGlobal import messenger  # noqa: E402
+
+gercek = pencere._gercek_boyut
+pencere._gercek_boyut = lambda: (0, 0)
+messenger.send("aspectRatioChanged")
+adim(5)
+pencere._gercek_boyut = gercek
+messenger.send("aspectRatioChanged")
+adim(5)
+print("Pencere küçültme: tamam")
+
 print("Oyun duman testi geçti")
 application.quit()
