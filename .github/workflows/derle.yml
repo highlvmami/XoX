@@ -48,6 +48,28 @@ jobs:
           $p = Start-Process dist\XOX.exe -ArgumentList "--duman-testi", "$PWD\duman.txt" -Wait -PassThru
           Get-Content duman.txt
           if (-not (Select-String -Path duman.txt -Pattern "tamam")) { exit 1 }
+      - name: Güncelleme testi (indirme)
+        shell: pwsh
+        run: |
+          Start-Process dist\XOX.exe -ArgumentList "--indirme-testi", "$PWD\indirme.txt" -Wait
+          Get-Content indirme.txt
+          if (-not (Select-String -Path indirme.txt -Pattern "indirildi")) { exit 1 }
+      - name: Güncelleme testi (eski exe'nin yerine geçme, Türkçe karakterli klasör)
+        shell: pwsh
+        run: |
+          $klasor = Join-Path $env:RUNNER_TEMP "Oyun Klasörü ğüşıöç"
+          New-Item -ItemType Directory -Force $klasor | Out-Null
+          $eski = Join-Path $klasor "XOX.exe"
+          Set-Content -Path $eski -Value "eski surum"
+          $bekleyen = Start-Process powershell -ArgumentList "-Command", "Start-Sleep 4" -PassThru
+          Start-Process dist\XOX.exe -ArgumentList "--guncellemeyi-uygula", "`"$eski`"", $bekleyen.Id -Wait
+          Start-Sleep 3
+          Get-Content "$env:USERPROFILE\XOX\guncelleme.log"
+          $h1 = (Get-FileHash dist\XOX.exe).Hash
+          $h2 = (Get-FileHash $eski).Hash
+          Get-Process XOX -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($h1 -ne $h2) { Write-Error "eski exe güncellenmedi"; exit 1 }
+          if (-not (Select-String -Path "$env:USERPROFILE\XOX\guncelleme.log" -Pattern "güncel oyun başlatıldı")) { exit 1 }
       - name: Sürüm
         id: surum
         shell: bash

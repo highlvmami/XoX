@@ -95,6 +95,8 @@ def son_surumu_getir(zaman_asimi=5):
 def arka_planda_kontrol_et(geri_cagir):
     """Yeni sürüm varsa geri_cagir(surum, adres) çağrılır. İnternet yoksa sessizce geçer."""
     def calis():
+        if exe_mi():
+            eski_indirmeleri_temizle()
         try:
             surum, adres = son_surumu_getir()
             log(f"kontrol: yerel={__version__} uzak={surum}")
@@ -105,14 +107,12 @@ def arka_planda_kontrol_et(geri_cagir):
     threading.Thread(target=calis, daemon=True).start()
 
 
-def indir_ve_baslat(adres, ilerleme=None):
-    """Yeni exe'yi indirir ve güncelleyici olarak başlatır. Başarılıysa True döner;
-    çağıran taraf ardından oyunu kapatmalıdır."""
-    hedef_exe = Path(sys.executable)
-    gecici = Path(tempfile.gettempdir()) / f"XOX-yeni-{int(time.time())}.exe"
-    log(f"indiriliyor: {adres} -> {gecici}")
+def indir(adres, hedef, ilerleme=None):
+    """Dosyayı önce .part uzantısıyla indirir, boyutu doğruysa asıl adına taşır."""
+    hedef = Path(hedef)
+    parca_dosya = hedef.with_name(hedef.name + ".part")
     istek = urllib.request.Request(adres, headers={"User-Agent": "XOX-oyunu"})
-    with urllib.request.urlopen(istek, timeout=30) as yanit, open(gecici, "wb") as f:
+    with urllib.request.urlopen(istek, timeout=30) as yanit, open(parca_dosya, "wb") as f:
         toplam = int(yanit.headers.get("Content-Length") or 0)
         inen = 0
         while True:
@@ -123,6 +123,31 @@ def indir_ve_baslat(adres, ilerleme=None):
             inen += len(parca)
             if ilerleme and toplam:
                 ilerleme(inen / toplam)
+    if toplam and inen != toplam:
+        raise OSError(f"eksik indirme: {inen}/{toplam} bayt")
+    if hedef.exists():
+        hedef.unlink()
+    parca_dosya.rename(hedef)
+    log(f"indirildi: {inen} bayt")
+    return inen
+
+
+def eski_indirmeleri_temizle():
+    """Önceki güncellemelerden geçici klasörde kalan dosyaları siler."""
+    for dosya in Path(tempfile.gettempdir()).glob("XOX-yeni-*"):
+        try:
+            dosya.unlink()
+        except OSError:
+            pass
+
+
+def indir_ve_baslat(adres, ilerleme=None):
+    """Yeni exe'yi indirir ve güncelleyici olarak başlatır. Başarılıysa True döner;
+    çağıran taraf ardından oyunu kapatmalıdır."""
+    hedef_exe = Path(sys.executable)
+    gecici = Path(tempfile.gettempdir()) / f"XOX-yeni-{int(time.time())}.exe"
+    log(f"indiriliyor: {adres} -> {gecici}")
+    indir(adres, gecici, ilerleme)
     subprocess.Popen([str(gecici), "--guncellemeyi-uygula", str(hedef_exe), str(os.getpid())],
                      close_fds=True, env=_temiz_ortam())
     log("güncelleyici başlatıldı")

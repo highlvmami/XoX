@@ -73,10 +73,45 @@ class Bildirim(Text):
         destroy(self)
 
 
+class UcanIsaretler(Entity):
+    """Menünün arkasında yavaşça süzülen, dönen yarı saydam X ve O'lar."""
+
+    def __init__(self, adet=22):
+        super().__init__(parent=camera.ui, z=0.5)
+        import random
+        self.r = random.Random(11)
+        self.isaretler = []
+        for i in range(adet):
+            t = Text(parent=self, text="X" if i % 2 else "O", origin=(0, 0))
+            self._yeniden(t, ilk=True)
+            self.isaretler.append(t)
+
+    def _yeniden(self, t, ilk=False):
+        r = self.r
+        t.x = r.uniform(-0.95, 0.95)
+        t.y = r.uniform(-0.55, 0.55) if ilk else -0.62
+        t.scale = r.uniform(3, 9)
+        t.hiz = r.uniform(0.015, 0.05)
+        t.donus = r.uniform(-25, 25)
+        t.faz = r.uniform(0, 6.28)
+        renk = color.hex("#748FFC") if t.text == "X" else color.hex("#FFA94D")
+        t.color = color.rgba(renk.r, renk.g, renk.b, r.uniform(0.10, 0.28))
+
+    def update(self):
+        for t in self.isaretler:
+            t.faz += time.dt
+            t.y += t.hiz * time.dt
+            t.x += math.sin(t.faz * 0.7) * 0.004 * time.dt * 10
+            t.rotation_z += t.donus * time.dt
+            if t.y > 0.62:
+                self._yeniden(t)
+
+
 class Menu(Entity):
     def __init__(self, uygulama):
         super().__init__(parent=camera.ui)
         self.u = uygulama
+        self.ucanlar = UcanIsaretler()
         Entity(parent=self, model="quad", scale=(0.62, 0.98), x=-0.52, color=PANEL)
         Text(parent=self, text="XOX", x=-0.52, y=0.39, origin=(0, 0), scale=4.2, color=color.white)
         Text(parent=self, text="3D", x=-0.34, y=0.42, origin=(0, 0), scale=1.6, color=color.hex("#FCC419"))
@@ -210,6 +245,10 @@ class Uygulama(Entity):
         self.menu_acisi = 0
         self.skor = {"X": 0, "O": 0, "B": 0}
         self.baslayan = "X"
+        self.demo_anim = None
+        self.demo_oyun = None
+        self.demo_bekle = 1.0
+        self.demo_sayac = 0
         self._guncelleme = None
         self._ilerleme = None
         self.guncelleme_paneli = None
@@ -224,6 +263,8 @@ class Uygulama(Entity):
             self.menu.surum_yazi.text = "Oyun güncel"
 
     def menuye_don(self):
+        if hasattr(self, "demo_anim"):
+            self._demo_durdur()
         self._baglantiyi_kapat()
         self._kutlamayi_kaldir()
         self.mod = None
@@ -244,6 +285,7 @@ class Uygulama(Entity):
 
     def oyunu_baslat(self, mod, benim=None):
         ses.cal("tikla")
+        self._demo_durdur()
         self.menu.enabled = False
         self.mod = mod
         self.benim = benim or "X"
@@ -502,6 +544,48 @@ class Uygulama(Entity):
             self.baglanti = None
             invoke(self.menuye_don, delay=2.5)
 
+    # ------------------------------------------------------------ menüdeki gösteri maçı
+    def _demo_durdur(self):
+        if self.demo_anim is not None:
+            destroy(self.demo_anim)
+            self.demo_anim = None
+        self.demo_oyun = None
+        self.demo_bekle = 1.0
+        self._kutlamayi_kaldir()
+        self.murekkep.temizle()
+        for k in self.karakter.values():
+            k.dans = k.uzgun = False
+            karakter_dinlenmeye_al(k)
+
+    def _demo_guncelle(self):
+        if self.demo_anim is not None:
+            return
+        self.demo_bekle -= time.dt
+        if self.demo_bekle > 0:
+            return
+        if self.demo_oyun is None or self.demo_oyun.bitti:
+            self._demo_durdur()
+            self.demo_oyun = Oyun(baslayan="X" if self.demo_sayac % 2 == 0 else "O")
+            self.demo_sayac += 1
+            self.demo_bekle = 0.8
+            return
+        o = self.demo_oyun
+        isaret = o.sira
+        kare = hamle_sec(o.tahta, isaret, ORTA)
+        o.hamle_yap(kare)
+        self.demo_anim = CizimAnimasyonu(self.karakter[isaret], self.murekkep, kare, isaret, self._demo_hamle_bitti)
+
+    def _demo_hamle_bitti(self):
+        self.demo_anim = None
+        self.demo_bekle = 0.5
+        o = self.demo_oyun
+        if o is not None and o.bitti:
+            self.demo_bekle = 4.0
+            if o.kazanan:
+                self.karakter[o.kazanan].dans = True
+                self.karakter[rakip(o.kazanan)].uzgun = True
+                self.kutlama = Kutlama(o.kazanan_hat, OYUNCU_RENK[o.kazanan], buyuk=False)
+
     # ------------------------------------------------------------ güncelleme
     def otomatik_guncelle(self, surum, adres):
         """Açılışta yeni sürüm bulununca kullanıcıya sormadan günceller."""
@@ -522,6 +606,8 @@ class Uygulama(Entity):
         self.guncelle(adres)
 
     def guncelle(self, adres):
+        if self._ilerleme is not None:
+            return  # indirme zaten sürüyor, tekrar tıklamalar yeni indirme başlatmaz
         self._ilerleme = 0.0
         if getattr(self.menu, "ilerleme", None) is not None:
             self.menu.ilerleme.text = "İndiriliyor… %0"
@@ -578,7 +664,9 @@ class Uygulama(Entity):
                 if self.baglanti is None:
                     break
 
-        if self.mod is None:  # menüde sinematik kamera
+        self.menu.ucanlar.enabled = self.mod is None
+        if self.mod is None:  # menüde sinematik kamera, arkada botlar kendi aralarında oynar
+            self._demo_guncelle()
             self.menu_acisi += time.dt * 8
             a = math.radians(self.menu_acisi)
             camera.position = (math.sin(a) * 2.6, 1.9, math.cos(a) * 2.6)
@@ -638,8 +726,17 @@ def duman_testi(cikti):
 
 
 def calistir():
+    import os
     if len(sys.argv) >= 4 and sys.argv[1] == "--guncellemeyi-uygula":
         guncelleme.guncellemeyi_uygula(sys.argv[2], int(sys.argv[3]))
+        return
+    if len(sys.argv) >= 3 and sys.argv[1] == "--indirme-testi":
+        # CI: paketlenmiş exe'nin GitHub'dan son sürümü gerçekten indirebildiğini doğrular
+        import tempfile
+        surum, adres = guncelleme.son_surumu_getir()
+        boyut = guncelleme.indir(adres, os.path.join(tempfile.gettempdir(), "XOX-indirme-testi.exe"))
+        with open(sys.argv[2], "w", encoding="utf-8") as f:
+            f.write(f"indirildi {surum} {boyut}")
         return
     if len(sys.argv) >= 3 and sys.argv[1] == "--duman-testi":
         duman_testi(sys.argv[2])
