@@ -16,26 +16,69 @@ KOL_UST, KOL_ALT = 0.42, 0.46
 KOLTUK_Z = 0.78
 
 
+ISIKLI_SHADER = None
+
+
+def _isikli_shader():
+    """Basit ışıklı GLSL shader: ortam ışığı + iki yönlü ışık + masa lambası.
+
+    Panda3D'nin sabit fonksiyonlu ışıkları bazı ekran kartlarında her şeyi siyah çizdiği için
+    ışık hesabı doğrudan bu shader'da yapılır (arayüzün kullandığı shader sürümüyle aynı).
+    """
+    from ursina.shader import Shader
+    return Shader(name="xox_isikli", language=Shader.GLSL, vertex="""#version 140
+uniform mat4 p3d_ModelViewProjectionMatrix;
+uniform mat4 p3d_ModelMatrix;
+in vec4 p3d_Vertex;
+in vec3 p3d_Normal;
+in vec4 p3d_Color;
+in vec2 p3d_MultiTexCoord0;
+out vec3 dunya_normal;
+out vec3 dunya_konum;
+out vec4 kose_rengi;
+out vec2 uv;
+void main() {
+    gl_Position = p3d_ModelViewProjectionMatrix * p3d_Vertex;
+    dunya_normal = normalize(mat3(p3d_ModelMatrix) * p3d_Normal);
+    dunya_konum = (p3d_ModelMatrix * p3d_Vertex).xyz;
+    kose_rengi = p3d_Color;
+    uv = p3d_MultiTexCoord0;
+}
+""", fragment="""#version 140
+uniform sampler2D p3d_Texture0;
+uniform vec4 p3d_ColorScale;
+in vec3 dunya_normal;
+in vec3 dunya_konum;
+in vec4 kose_rengi;
+in vec2 uv;
+out vec4 fragColor;
+void main() {
+    vec3 n = normalize(dunya_normal);
+    vec3 gunes = normalize(vec3(0.45, 0.85, -0.35));
+    vec3 dolgu = normalize(vec3(-0.5, 0.35, 0.65));
+    vec3 lamba = vec3(0.0, 1.7, 0.0) - dunya_konum;
+    float lamba_uz = length(lamba);
+    float isik = 0.48
+        + 0.42 * max(dot(n, gunes), 0.0)
+        + 0.16 * max(dot(n, dolgu), 0.0)
+        + 0.30 * max(dot(n, lamba / max(lamba_uz, 0.001)), 0.0) / (1.0 + 0.6 * lamba_uz * lamba_uz);
+    vec4 renk = texture(p3d_Texture0, uv) * p3d_ColorScale * kose_rengi;
+    fragColor = vec4(renk.rgb * isik * vec3(1.0, 0.97, 0.92), renk.a);
+}
+""")
+
+
 def golgeli(**kw):
-    """Işıktan etkilenen nesne (Panda3D otomatik shader'ı ile aydınlatılır)."""
+    """Işıktan etkilenen nesne."""
+    global ISIKLI_SHADER
+    if ISIKLI_SHADER is None:
+        ISIKLI_SHADER = _isikli_shader()
+    kw.setdefault("shader", ISIKLI_SHADER)
     return Entity(**kw)
 
 
 def isiklari_kur():
-    """Panda3D ışıkları (sabit fonksiyonlu aydınlatma, her ekran kartında çalışır)."""
-    from panda3d.core import AmbientLight, DirectionalLight
-    from ursina import scene
-    Entity.default_shader = None
-    ortam = scene.attachNewNode(AmbientLight("ortam"))
-    ortam.node().setColor((0.55, 0.53, 0.56, 1))
-    gunes = scene.attachNewNode(DirectionalLight("gunes"))
-    gunes.node().setColor((0.62, 0.58, 0.52, 1))
-    gunes.setHpr(35, -55, 0)
-    dolgu = scene.attachNewNode(DirectionalLight("dolgu"))
-    dolgu.node().setColor((0.22, 0.24, 0.3, 1))
-    dolgu.setHpr(-140, -30, 0)
-    for isik in (ortam, gunes, dolgu):
-        scene.setLight(isik)
+    """Eski sürümle uyumluluk için duruyor; ışık artık golgeli() nesnelerin shader'ında."""
 
 
 def iki_nokta_arasi(e, a, b, kalinlik):
