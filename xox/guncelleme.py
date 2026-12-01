@@ -38,6 +38,30 @@ def log(mesaj):
         pass
 
 
+DURUM = Path.home() / "XOX" / "guncelleme_durumu.json"
+EN_FAZLA_DENEME = 2
+
+
+def otomatik_deneme_izni(surum, dosya=None):
+    """Aynı sürüm için en fazla iki kez otomatik güncelleme dener; böylece bir sorun olursa
+    oyun açılışta sonsuz güncelleme döngüsüne girmez. İzin varsa deneme sayısını artırır."""
+    dosya = Path(dosya or DURUM)
+    try:
+        durum = json.loads(dosya.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        durum = {}
+    sayi = int(durum.get(surum, 0))
+    if sayi >= EN_FAZLA_DENEME:
+        return False
+    durum = {surum: sayi + 1}
+    try:
+        dosya.parent.mkdir(parents=True, exist_ok=True)
+        dosya.write_text(json.dumps(durum), encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
 def surum_parcala(surum):
     """'v1.2.3' -> (1, 2, 3). Sayı olmayan kısımlar 0 sayılır."""
     parcalar = []

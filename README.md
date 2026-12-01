@@ -12,8 +12,9 @@ işaretini çizer, rakip oynayınca da karşında oturan karakterin eli gelip ç
 2. Çift tıkla, oyun açılır. Kurulum veya Python gerekmez.
 3. Windows "bilinmeyen yayımcı" uyarısı verirse **Ek bilgi → Yine de çalıştır** de.
 
-Oyun her açılışta yeni sürüm olup olmadığına bakar. Yeni sürüm varsa menüde **Şimdi Güncelle**
-düğmesi çıkar; tıklayınca yeni sürüm indirilir, oyun kendini günceller ve yeniden açılır.
+Oyun her açılışta yeni sürüm olup olmadığına bakar. Yeni sürüm varsa hiçbir şey sormadan indirir,
+kendini günceller ve yeni sürümle yeniden açılır. İnternet yoksa oyun mevcut sürümle açılır. Aynı
+sürümün kurulumu iki kez başarısız olursa döngüye girmemek için menüde **Şimdi Güncelle** düğmesi çıkar.
 
 ## Oyun modları
 

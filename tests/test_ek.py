@@ -52,3 +52,12 @@ def test_surum_karsilastirma(uzak, yerel, beklenen):
 
 def test_surum_parcala():
     assert surum_parcala("v1.2") == (1, 2, 0)
+
+
+def test_otomatik_guncelleme_ayni_surumu_en_fazla_iki_kez_dener(tmp_path):
+    from xox.guncelleme import otomatik_deneme_izni
+    dosya = tmp_path / "durum.json"
+    assert otomatik_deneme_izni("v2.0.0", dosya)
+    assert otomatik_deneme_izni("v2.0.0", dosya)
+    assert not otomatik_deneme_izni("v2.0.0", dosya)   # döngüye girmez
+    assert otomatik_deneme_izni("v2.0.1", dosya)        # daha yeni sürüm yine denenir

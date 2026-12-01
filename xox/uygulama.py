@@ -211,6 +211,8 @@ class Uygulama(Entity):
         self.skor = {"X": 0, "O": 0, "B": 0}
         self.baslayan = "X"
         self._guncelleme = None
+        self._ilerleme = None
+        self.guncelleme_paneli = None
         self._baglanma_sonucu = None
         self.menuye_don()
         guncelleme.arka_planda_kontrol_et(lambda s, a: setattr(self, "_guncelleme", (s, a)))
@@ -501,13 +503,32 @@ class Uygulama(Entity):
             invoke(self.menuye_don, delay=2.5)
 
     # ------------------------------------------------------------ güncelleme
+    def otomatik_guncelle(self, surum, adres):
+        """Açılışta yeni sürüm bulununca kullanıcıya sormadan günceller."""
+        self.menu.enabled = False
+        p = Entity(parent=camera.ui)
+        Entity(parent=p, model="quad", scale=(3, 2), color=color.rgba(0.04, 0.05, 0.09, 0.92))
+        Text(parent=p, text="Yeni sürüm bulundu!", y=0.12, origin=(0, 0), scale=2.4, color=color.white)
+        Text(parent=p, text=f"v{__version__}  >  {surum}", y=0.04, origin=(0, 0), scale=1.3,
+             color=color.hex("#FCC419"))
+        self.ilerleme_yazi = Text(parent=p, text="İndiriliyor… %0", y=-0.06, origin=(0, 0), scale=1.2)
+        self.ilerleme_cubuk = Entity(parent=p, model="quad", origin=(-0.5, 0), position=(-0.3, -0.14),
+                                     scale=(0.001, 0.02), color=color.hex("#51CF66"))
+        Entity(parent=p, model="quad", origin=(-0.5, 0), position=(-0.3, -0.14), scale=(0.6, 0.02),
+               color=color.rgba(1, 1, 1, 0.15), z=0.01)
+        Text(parent=p, text="Oyun birazdan yeni sürümle kendiliğinden açılacak", y=-0.22, origin=(0, 0),
+             scale=0.9, color=color.light_gray)
+        self.guncelleme_paneli = p
+        self.guncelle(adres)
+
     def guncelle(self, adres):
-        self.menu.ilerleme.text = "İndiriliyor… %0"
+        self._ilerleme = 0.0
+        if getattr(self.menu, "ilerleme", None) is not None:
+            self.menu.ilerleme.text = "İndiriliyor… %0"
 
         def indir():
             try:
-                guncelleme.indir_ve_baslat(adres, lambda o: setattr(self.menu.ilerleme, "text",
-                                                                    f"İndiriliyor… %{int(o * 100)}"))
+                guncelleme.indir_ve_baslat(adres, lambda o: setattr(self, "_ilerleme", o))
                 self._guncelleme = "kapat"
             except Exception as hata:
                 guncelleme.log(f"indirme hatası: {hata}")
@@ -516,15 +537,30 @@ class Uygulama(Entity):
 
     # ------------------------------------------------------------ kare döngüsü
     def update(self):
-        if self._guncelleme is not None:
-            g, self._guncelleme = self._guncelleme, False
+        if self._ilerleme is not None:
+            yazi = f"İndiriliyor… %{int(self._ilerleme * 100)}"
+            if getattr(self.menu, "ilerleme", None) is not None:
+                self.menu.ilerleme.text = yazi
+            if self.guncelleme_paneli is not None:
+                self.ilerleme_yazi.text = yazi
+                self.ilerleme_cubuk.scale_x = max(0.001, 0.6 * self._ilerleme)
+        if self._guncelleme and (self.mod is None or self._guncelleme == "kapat"):
+            g, self._guncelleme = self._guncelleme, None
             if g == "kapat":
                 application.quit()
-            elif isinstance(g, tuple) and g[0] == "hata":
-                self.menu.ilerleme.text = "İndirilemedi, sonra tekrar dene"
-            elif isinstance(g, tuple):
+            elif g[0] == "hata":
+                self._ilerleme = None
+                if self.guncelleme_paneli is not None:
+                    destroy(self.guncelleme_paneli)
+                    self.guncelleme_paneli = None
+                    self.menu.enabled = True
+                Bildirim("Güncelleme indirilemedi, oyun bu sürümle devam ediyor", color.hex("#FFA94D"), 3)
+            else:
                 self.menu.surum_yazi.text = f"Yeni sürüm var: {g[0]}"
-                self.menu.guncelleme_goster(*g)
+                if guncelleme.exe_mi() and guncelleme.otomatik_deneme_izni(g[0]):
+                    self.otomatik_guncelle(*g)
+                else:
+                    self.menu.guncelleme_goster(*g)
 
         if self._baglanma_sonucu is not None:
             durum, veri = self._baglanma_sonucu
