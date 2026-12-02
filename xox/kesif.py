@@ -68,10 +68,10 @@ class Kesif:
             return self.hedefler
         adresler = [("255.255.255.255", self.port), ("127.0.0.1", self.port)]
         try:
-            from .ag import yerel_ip
-            ip = yerel_ip()
-            if ip.count(".") == 3 and not ip.startswith("127."):
-                adresler.append((ip.rsplit(".", 1)[0] + ".255", self.port))
+            from .ag import tum_ipler
+            for ip in tum_ipler():
+                if ip.count(".") == 3 and not ip.startswith("127."):
+                    adresler.append((ip.rsplit(".", 1)[0] + ".255", self.port))
         except OSError:
             pass
         return adresler

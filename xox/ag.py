@@ -22,15 +22,38 @@ PORTLAR = (5050, 50505, 47474, 38383, 27272, 61616)
 
 
 def yerel_ip():
-    """Bilgisayarın yerel ağdaki IP adresini bulur (internete paket göndermez)."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    """İnternete giden ana ağ bağdaştırıcısının (Wi-Fi/Ethernet) IP adresi.
+
+    UDP soketinde connect() paket göndermez, sadece işletim sistemine hangi bağdaştırıcının
+    kullanılacağını sordurur. VPN/sanal ağlar yerine gerçek ağ seçilsin diye genel bir adres sorulur.
+    """
+    for hedef in ("8.8.8.8", "1.1.1.1", "192.168.255.255", "10.255.255.255"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((hedef, 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("0."):
+                return ip
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return "127.0.0.1"
+
+
+def tum_ipler():
+    """Bilgisayarın bütün IPv4 adresleri (127.x ve 169.254.x hariç), ana adres başta."""
+    ipler = [yerel_ip()]
     try:
-        s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
+        for bilgi in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ipler.append(bilgi[4][0])
     except OSError:
-        return "127.0.0.1"
-    finally:
-        s.close()
+        pass
+    sonuc = []
+    for ip in ipler:
+        if ip not in sonuc and not ip.startswith(("127.", "169.254.")):
+            sonuc.append(ip)
+    return sonuc or ["127.0.0.1"]
 
 
 def mesaj_kodla(mesaj):

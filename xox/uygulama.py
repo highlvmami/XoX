@@ -14,7 +14,7 @@ from ursina import (Button, Entity, Func, InputField, Text, Ursina, Vec3, applic
                     camera, color, destroy, invoke, mouse, time, window)
 
 from . import __version__, guncelleme, pencere, ses  # noqa: E402
-from .ag import VARSAYILAN_PORT, Istemci, sunucu_ac, yerel_ip  # noqa: E402
+from .ag import VARSAYILAN_PORT, Istemci, sunucu_ac, tum_ipler  # noqa: E402
 from .kesif import Kesif, guvenlik_duvari_izni_iste  # noqa: E402
 from .cizim import TAHTA_Y  # noqa: E402
 from .kutlama import Kutlama  # noqa: E402
@@ -143,6 +143,11 @@ class Menu(Entity):
         Text(parent=kp, text="Ağdaki Oyuncular", position=(0.3, 0.39), origin=(0, 0), scale=1.5)
         self.liste_bilgi = Text(parent=kp, text="", position=(0.3, 0.33), origin=(0, 0), scale=0.85,
                                 color=color.light_gray)
+        self.ipucu = Text(parent=kp, text="", position=(0.3, 0.12), origin=(0, 0), scale=0.85,
+                          color=color.hex("#FFD43B"))
+        self.benim_ip = Text(parent=kp, text="", position=(0.3, -0.44), origin=(0, 0), scale=0.75,
+                             color=color.light_gray)
+        self._arama_suresi = 0
         self.satirlar = []
         for i in range(5):
             y = 0.25 - i * 0.085
@@ -180,6 +185,11 @@ class Menu(Entity):
 
     def katil_ac(self):
         self.katil_panel.enabled = True
+        self._arama_suresi = 0
+        ipler = tum_ipler()
+        self.benim_ip.text = "Senin adresin: " + "  /  ".join(ipler)
+        if self.ip.text.strip() in ("", "192.168.") and ipler[0].count(".") == 3:
+            self.ip.text = ipler[0].rsplit(".", 1)[0] + "."  # aynı ağdaki adresler aynı başlar
         self.u.guvenlik_duvari()
         self.listeyi_yenile()
 
@@ -192,6 +202,11 @@ class Menu(Entity):
             self.liste_bilgi.text = "Aranıyor… Arkadaşın da oyunu açıp ana menüde beklesin"
         else:
             self.liste_bilgi.text = "Davet etmek istediğin kişiye tıkla"
+        uzun_sure = not oyuncular and self._arama_suresi > 8
+        self.ipucu.text = ("Kimse bulunamadı. Okul, yurt, kafe Wi-Fi'ları cihazların birbirini görmesini\n"
+                           "engelleyebilir. Çözüm: telefonundan hotspot aç, iki bilgisayarı da ona bağla.\n"
+                           "İki bilgisayarın adresi aynı rakamlarla başlamalı (ör. 192.168.43.x)."
+                           if uzun_sure else "")
         for i, (ad, b) in enumerate(self.satirlar):
             if i < len(oyuncular):
                 o = oyuncular[i]
@@ -208,6 +223,7 @@ class Menu(Entity):
 
     def update(self):
         if self.katil_panel.enabled:
+            self._arama_suresi += time.dt
             self._liste_zamani -= time.dt
             if self._liste_zamani <= 0:
                 self._liste_zamani = 1.0
@@ -420,7 +436,8 @@ class Uygulama(Entity):
             Bildirim(f"Oda açılamadı, hiçbir port açılamadı\n{hata}", color.hex("#FF8787"), 5)
             return False
         sunucu.baglanti_bekle()
-        adres = yerel_ip() if sunucu.port == VARSAYILAN_PORT else f"{yerel_ip()}:{sunucu.port}"
+        ek = "" if sunucu.port == VARSAYILAN_PORT else f":{sunucu.port}"
+        adres = "\n".join(ip + ek for ip in tum_ipler()[:3])
         self.baglanti = sunucu
         self.menu.enabled = False
         self.menu.katil_panel.enabled = False
@@ -797,8 +814,9 @@ class Uygulama(Entity):
             else:
                 self.menuye_don()
                 if isinstance(veri, (TimeoutError, socket.timeout)) or "timed out" in str(veri):
-                    neden = ("Karşı taraf cevap vermedi. Odayı açan bilgisayarda Windows güvenlik duvarı\n"
-                             "izni verilmemiş olabilir (oyun izin isterken 'Evet' de).")
+                    neden = ("Karşı taraf cevap vermedi. Ya odayı açan bilgisayarda güvenlik duvarı izni\n"
+                             "verilmedi ya da Wi-Fi cihazların birbirine bağlanmasını engelliyor\n"
+                             "(okul/kafe ağları). Telefondan hotspot açıp ikiniz ona bağlanın.")
                 else:
                     neden = "IP doğru mu, oda açık mı?"
                 Bildirim(f"Bağlanılamadı. {neden}\n{veri}", color.hex("#FF8787"), 6)
@@ -873,7 +891,7 @@ def duman_testi(cikti):
 def calistir():
     import os
     if len(sys.argv) >= 4 and sys.argv[1] == "--guncellemeyi-uygula":
-        guncelleme.guncellemeyi_uygula(sys.argv[2], int(sys.argv[3]))
+        guncelleme.guncellemeyi_uygula(sys.argv[2], [int(p) for p in sys.argv[3].split(",") if p.strip()])
         return
     if len(sys.argv) >= 3 and sys.argv[1] == "--indirme-testi":
         # CI: paketlenmiş exe'nin GitHub'dan son sürümü gerçekten indirebildiğini doğrular

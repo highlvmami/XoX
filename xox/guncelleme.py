@@ -148,7 +148,10 @@ def indir_ve_baslat(adres, ilerleme=None):
     gecici = Path(tempfile.gettempdir()) / f"XOX-yeni-{int(time.time())}.exe"
     log(f"indiriliyor: {adres} -> {gecici}")
     indir(adres, gecici, ilerleme)
-    subprocess.Popen([str(gecici), "--guncellemeyi-uygula", str(hedef_exe), str(os.getpid())],
+    # Tek dosyalı exe'de oyun, aynı exe'den açılan bir alt süreçte çalışır; üst süreç (ppid) de exe
+    # dosyasını kilitli tutar. Güncelleyici ikisinin de kapanmasını bekler.
+    pidler = f"{os.getpid()},{os.getppid()}"
+    subprocess.Popen([str(gecici), "--guncellemeyi-uygula", str(hedef_exe), pidler],
                      close_fds=True, env=_temiz_ortam())
     log("güncelleyici başlatıldı")
     return True
@@ -178,13 +181,15 @@ def _surec_calisiyor_mu(pid):
         return False
 
 
-def guncellemeyi_uygula(hedef, pid, bekleme=30):
+def guncellemeyi_uygula(hedef, pidler, bekleme=30):
     """Yeni exe tarafından çalıştırılır: eski oyunun yerine geçer ve onu başlatır."""
-    log(f"uygulanıyor: hedef={hedef} pid={pid}")
+    if isinstance(pidler, int):
+        pidler = [pidler]
+    log(f"uygulanıyor: hedef={hedef} pid={pidler}")
     bitis = time.time() + bekleme
-    while _surec_calisiyor_mu(pid) and time.time() < bitis:
+    while any(_surec_calisiyor_mu(p) for p in pidler) and time.time() < bitis:
         time.sleep(0.3)
-    for deneme in range(20):
+    for deneme in range(60):
         try:
             shutil.copy2(sys.executable, hedef)
             log("kopyalandı")
