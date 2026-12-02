@@ -32,6 +32,12 @@ Kazanınca konfeti yağar, havai fişekler patlar, kazanan karakter dans eder, k
 
 ### Ağ üzerinden oynamak
 
+- **En kolayı davet:** İki taraf da oyunu açıp ana menüde beklesin. Biri **Odaya Katıl** desin; aynı ağdaki
+  oyuncular listede görünür. **Davet Et**'e tıklayınca karşı tarafa "Davet geldi!" ekranı çıkar, **Kabul Et**
+  deyince oyun başlar. (Oyuncular UDP 50555 portundan birbirini bulur.)
+- Oyun ilk oda açışta / ilk listede Windows'tan güvenlik duvarı izni ister (yönetici onayı). **Evet** de;
+  yoksa diğer bilgisayar bağlanamaz.
+
 - İki bilgisayar aynı ağda (aynı Wi-Fi / aynı LAN) olmalı.
 - Biri **Oda Aç**, diğeri **Odaya Katıl** der ve ekrandaki adresi yazar. Port normalde **5050** (TCP); Windows bu portu ayırmışsa oyun yedek bir porta geçer ve ekranda `IP:port` olarak gösterir.
 - Windows Güvenlik Duvarı ilk açılışta izin sorarsa **İzin ver** de.

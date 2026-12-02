@@ -1,6 +1,7 @@
 """XOX 3D ana uygulaması: menü, oyun akışı, kamera, zaman modu, ağ ve güncelleme."""
 
 import math
+import socket
 import sys
 import threading
 
@@ -9,11 +10,12 @@ from panda3d.core import Vec3 as PVec3
 
 loadPrcFileData("", "audio-library-name p3openal_audio")
 
-from ursina import (Button, Entity, InputField, Text, Ursina, Vec3, application, camera,  # noqa: E402
-                    color, destroy, invoke, mouse, time, window)
+from ursina import (Button, Entity, Func, InputField, Text, Ursina, Vec3, application,  # noqa: E402
+                    camera, color, destroy, invoke, mouse, time, window)
 
 from . import __version__, guncelleme, pencere, ses  # noqa: E402
 from .ag import VARSAYILAN_PORT, Istemci, sunucu_ac, yerel_ip  # noqa: E402
+from .kesif import Kesif, guvenlik_duvari_izni_iste  # noqa: E402
 from .cizim import TAHTA_Y  # noqa: E402
 from .kutlama import Kutlama  # noqa: E402
 from .oyun import Oyun  # noqa: E402
@@ -134,18 +136,30 @@ class Menu(Entity):
         self.surum_yazi = Text(parent=self, text="Güncellemeler kontrol ediliyor…", position=(-0.84, -0.47),
                                origin=(-1, 0), scale=0.8, color=color.light_gray)
 
-        # odaya katıl paneli
+        # odaya katıl paneli: ağdaki oyuncular + elle IP
         self.katil_panel = Entity(parent=self, enabled=False)
-        Entity(parent=self.katil_panel, model="quad", scale=(0.62, 0.36), position=(0.22, 0), color=PANEL)
-        Text(parent=self.katil_panel, text="Odaya Katıl", position=(0.22, 0.13), origin=(0, 0), scale=1.4)
-        Text(parent=self.katil_panel, text="Odayı açan bilgisayarın IP adresi:", position=(0.22, 0.07),
-             origin=(0, 0), scale=0.9, color=color.light_gray)
-        self.ip = InputField(parent=self.katil_panel, default_value="192.168.", position=(0.22, 0.0),
-                             scale=(0.5, 0.06), limit_content_to="0123456789.:")
-        dugme("Bağlan", -0.1, YESIL, 0.1, genislik=0.22, parent=self.katil_panel,
+        kp = self.katil_panel
+        Entity(parent=kp, model="quad", scale=(0.8, 0.9), position=(0.3, 0), color=PANEL)
+        Text(parent=kp, text="Ağdaki Oyuncular", position=(0.3, 0.39), origin=(0, 0), scale=1.5)
+        self.liste_bilgi = Text(parent=kp, text="", position=(0.3, 0.33), origin=(0, 0), scale=0.85,
+                                color=color.light_gray)
+        self.satirlar = []
+        for i in range(5):
+            y = 0.25 - i * 0.085
+            ad = Text(parent=kp, text="", position=(-0.06, y), origin=(-0.5, 0), scale=1.05)
+            b = dugme("Davet Et", y, YESIL, 0.57, genislik=0.18, parent=kp)
+            b.enabled = False
+            ad.enabled = False
+            self.satirlar.append((ad, b))
+        Text(parent=kp, text="Ya da odayı açan bilgisayarın IP adresiyle bağlan:", position=(0.3, -0.2),
+             origin=(0, 0), scale=0.85, color=color.light_gray)
+        self.ip = InputField(parent=kp, default_value="192.168.", position=(0.2, -0.27),
+                             scale=(0.4, 0.06), limit_content_to="0123456789.:")
+        dugme("Bağlan", -0.27, color.hex("#0C8599"), 0.55, genislik=0.16, parent=kp,
               on_click=lambda: self.u.odaya_katil(self.ip.text.strip()))
-        dugme("Vazgeç", -0.1, color.hex("#495057"), 0.34, genislik=0.22, parent=self.katil_panel,
+        dugme("Kapat", -0.38, color.hex("#495057"), 0.3, genislik=0.2, parent=kp,
               on_click=lambda: setattr(self.katil_panel, "enabled", False))
+        self._liste_zamani = 0
 
         # güncelleme paneli
         self.guncelleme_panel = Entity(parent=self, enabled=False)
@@ -166,6 +180,38 @@ class Menu(Entity):
 
     def katil_ac(self):
         self.katil_panel.enabled = True
+        self.u.guvenlik_duvari()
+        self.listeyi_yenile()
+
+    def listeyi_yenile(self):
+        kesif = self.u.kesif
+        oyuncular = kesif.oyuncular() if kesif else []
+        if kesif is None:
+            self.liste_bilgi.text = "Ağ taraması başlatılamadı, IP ile bağlanabilirsin"
+        elif not oyuncular:
+            self.liste_bilgi.text = "Aranıyor… Arkadaşın da oyunu açıp ana menüde beklesin"
+        else:
+            self.liste_bilgi.text = "Davet etmek istediğin kişiye tıkla"
+        for i, (ad, b) in enumerate(self.satirlar):
+            if i < len(oyuncular):
+                o = oyuncular[i]
+                ad.text = f"{o['ad']}\n<gray>{o['ip']}"
+                ad.enabled = b.enabled = True
+                if o["mesgul"]:
+                    b.text, b.color = "Oyunda", color.hex("#495057")
+                    b.on_click = Func(lambda: None)
+                else:
+                    b.text, b.color = "Davet Et", YESIL
+                    b.on_click = Func(self.u.davet_et, o)
+            else:
+                ad.enabled = b.enabled = False
+
+    def update(self):
+        if self.katil_panel.enabled:
+            self._liste_zamani -= time.dt
+            if self._liste_zamani <= 0:
+                self._liste_zamani = 1.0
+                self.listeyi_yenile()
 
     def guncelleme_goster(self, surum, adres):
         p = self.guncelleme_panel
@@ -253,6 +299,13 @@ class Uygulama(Entity):
         self._ilerleme = None
         self.guncelleme_paneli = None
         self._baglanma_sonucu = None
+        self.davet_paneli = None
+        self.davet_beklenen = None
+        try:
+            self.kesif = Kesif().baslat()
+        except OSError as hata:
+            guncelleme.log(f"ağ taraması başlatılamadı: {hata}")
+            self.kesif = None
         self.menuye_don()
         guncelleme.arka_planda_kontrol_et(lambda s, a: setattr(self, "_guncelleme", (s, a)))
         invoke(self._guncelleme_yok_mu, delay=8)
@@ -264,6 +317,7 @@ class Uygulama(Entity):
 
     def menuye_don(self):
         self._oyun_animasyonunu_durdur()
+        self.davet_beklenen = None
         if hasattr(self, "demo_anim"):
             self._demo_durdur()
         self._baglantiyi_kapat()
@@ -296,19 +350,87 @@ class Uygulama(Entity):
         camera.fov = 80
         self.yeni_el()
 
-    def oda_ac(self):
+    def guvenlik_duvari(self):
+        """Windows güvenlik duvarı izni (oturum başına bir kez kontrol edilir)."""
+        if getattr(self, "_duvar_kontrol", False):
+            return
+        self._duvar_kontrol = True
+        try:
+            guncelleme.log(f"güvenlik duvarı: {guvenlik_duvari_izni_iste()}")
+        except Exception as hata:
+            guncelleme.log(f"güvenlik duvarı hatası: {hata}")
+
+    def davet_et(self, oyuncu):
+        """Seçilen oyuncu için oda açar ve ona davet gönderir."""
+        if not self.oda_ac(davet_edilen=oyuncu["ad"]):
+            return
+        self.davet_beklenen = oyuncu["id"]
+        self.kesif.davet_et(oyuncu["id"], self.baglanti.port)
+
+    def daveti_goster(self, m):
+        self._davet_kapat()
+        p = Entity(parent=camera.ui, z=-0.2)
+        Entity(parent=p, model="quad", scale=(0.86, 0.36), y=0.05, z=0.05, color=color.hex("#1F5130"))
+        Text(parent=p, text="Davet geldi!", y=0.17, origin=(0, 0), scale=1.8, color=color.hex("#FFE066"))
+        Text(parent=p, text=f"{m.get('ad', 'Biri')} seni XOX oynamaya davet ediyor", y=0.09, origin=(0, 0),
+             scale=1.1)
+        dugme("Kabul Et", -0.02, YESIL, -0.13, genislik=0.24, parent=p, on_click=lambda: self._davete_cevap(m, True))
+        dugme("Reddet", -0.02, color.hex("#C92A2A"), 0.13, genislik=0.24, parent=p,
+              on_click=lambda: self._davete_cevap(m, False))
+        self.davet_paneli = p
+        ses.cal("fanfar", 0.4, hiz=1.5)
+        invoke(self._davet_zaman_asimi, p, m, delay=20)
+
+    def _davet_zaman_asimi(self, panel, m):
+        if self.davet_paneli is panel:
+            self._davete_cevap(m, False)
+
+    def _davet_kapat(self):
+        if getattr(self, "davet_paneli", None) is not None:
+            destroy(self.davet_paneli)
+            self.davet_paneli = None
+
+    def _davete_cevap(self, m, kabul):
+        self._davet_kapat()
+        if self.kesif:
+            self.kesif.cevapla(m["id"], kabul)
+        if kabul:
+            self.guvenlik_duvari()
+            self.menu.katil_panel.enabled = False
+            self.odaya_katil(f"{m['ip']}:{int(m['port'])}")
+
+    def kesif_mesaji(self, m):
+        if m.get("tip") == "davet":
+            if self.mod is None and self.baglanti is None and getattr(self, "davet_paneli", None) is None:
+                self.daveti_goster(m)
+            elif self.kesif:
+                self.kesif.cevapla(m["id"], False)  # oyunda ya da meşgul
+        elif m.get("tip") == "cevap" and m.get("id") == getattr(self, "davet_beklenen", None):
+            if not m.get("kabul") and self.mod is None:
+                self.davet_beklenen = None
+                self.menuye_don()
+                Bildirim(f"{m.get('ad', 'Rakip')} daveti kabul etmedi", color.hex("#FFA94D"), 3)
+
+    def oda_ac(self, davet_edilen=None):
         ses.cal("tikla")
+        self.guvenlik_duvari()
         try:
             sunucu = sunucu_ac()
         except OSError as hata:
             Bildirim(f"Oda açılamadı, hiçbir port açılamadı\n{hata}", color.hex("#FF8787"), 5)
-            return
+            return False
         sunucu.baglanti_bekle()
         adres = yerel_ip() if sunucu.port == VARSAYILAN_PORT else f"{yerel_ip()}:{sunucu.port}"
         self.baglanti = sunucu
         self.menu.enabled = False
-        self._bekleme_goster(f"Oda açıldı!\n\nArkadaşın 'Odaya Katıl' deyip şu IP'yi yazsın:\n\n"
-                             f"{adres}\n\n(Aynı ağda olmalısınız)\n\nRakip bekleniyor…")
+        self.menu.katil_panel.enabled = False
+        if davet_edilen:
+            self._bekleme_goster(f"{davet_edilen} davet edildi!\n\nCevap bekleniyor…\n\n"
+                                 f"(Senin adresin: {adres})")
+        else:
+            self._bekleme_goster(f"Oda açıldı!\n\nArkadaşın 'Odaya Katıl' listesinde seni görecek\n"
+                                 f"ya da şu adresi yazabilir:\n\n{adres}\n\nRakip bekleniyor…")
+        return True
 
     def odaya_katil(self, ip):
         ses.cal("tikla")
@@ -661,6 +783,11 @@ class Uygulama(Entity):
                 else:
                     self.menu.guncelleme_goster(*g)
 
+        if self.kesif is not None:
+            self.kesif.mesgul = self.mod is not None or self.baglanti is not None
+            while not self.kesif.gelenler.empty():
+                self.kesif_mesaji(self.kesif.gelenler.get())
+
         if self._baglanma_sonucu is not None:
             durum, veri = self._baglanma_sonucu
             self._baglanma_sonucu = None
@@ -669,7 +796,12 @@ class Uygulama(Entity):
                 self._bekleme_goster("Bağlandı! Oyun başlıyor…")
             else:
                 self.menuye_don()
-                Bildirim(f"Bağlanılamadı. IP doğru mu, oda açık mı?\n{veri}", color.hex("#FF8787"), 4)
+                if isinstance(veri, (TimeoutError, socket.timeout)) or "timed out" in str(veri):
+                    neden = ("Karşı taraf cevap vermedi. Odayı açan bilgisayarda Windows güvenlik duvarı\n"
+                             "izni verilmemiş olabilir (oyun izin isterken 'Evet' de).")
+                else:
+                    neden = "IP doğru mu, oda açık mı?"
+                Bildirim(f"Bağlanılamadı. {neden}\n{veri}", color.hex("#FF8787"), 6)
 
         if self.baglanti is not None:
             while not self.baglanti.gelenler.empty():

@@ -87,6 +87,41 @@ rakip.kapat()
 bekle(lambda: u.mod is None)
 print("Ağ modu: tamam")
 
+# 3b) Ağdaki oyuncuyu listede görüp tek tuşla davet etme ve gelen daveti kabul etme
+from xox.ag import Sunucu  # noqa: E402
+from xox.kesif import Kesif  # noqa: E402
+
+arkadas = Kesif("Arkadaş", port=50556, hedefler=[("127.0.0.1", u.kesif.port)]).baslat()
+u.kesif.hedefler = [("127.0.0.1", 50556)]
+bekle(lambda: any(o["ad"] == "Arkadaş" for o in u.kesif.oyuncular()))
+u.menu.katil_ac()
+adim(3)
+assert u.menu.satirlar[0][0].enabled
+u.davet_et(u.kesif.oyuncular()[0])
+davet = arkadas.gelenler.get(timeout=3)
+assert davet["tip"] == "davet"
+arkadas.cevapla(davet["id"], True)
+rakip = Istemci()
+rakip.baglan("127.0.0.1", davet["port"])
+bekle(lambda: u.mod == U.AG)
+rakip.kapat()
+bekle(lambda: u.mod is None)
+print("Davet gönderme: tamam")
+
+oda = Sunucu(port=0, host="127.0.0.1")
+oda.baglanti_bekle()
+arkadas.davet_et(u.kesif.id, oda.port)
+bekle(lambda: u.davet_paneli is not None)
+u._davete_cevap({"id": arkadas.id, "ip": "127.0.0.1", "port": oda.port, "ad": "Arkadaş"}, True)
+bekle(lambda: not oda.gelenler.empty())
+assert oda.gelenler.get()["tip"] == "baglandi"
+oda.gonder({"tip": "ayar", "zaman": False})
+bekle(lambda: u.mod == U.AG and u.benim == "O")
+oda.kapat()
+bekle(lambda: u.mod is None)
+arkadas.durdur()
+print("Davet kabul etme: tamam")
+
 # 4) Pencere küçültülüp açılınca oyun çökmemeli (v1.0.0'daki sıfıra bölme hatası)
 import xox.pencere as pencere  # noqa: E402
 from direct.showbase.MessengerGlobal import messenger  # noqa: E402
