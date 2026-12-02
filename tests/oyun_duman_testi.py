@@ -61,6 +61,16 @@ bekle(lambda: u.oyun.tahta.count("O") == 1 and not u.animasyon)
 assert u.oyun.sira == "X"
 print("Bot modu: tamam")
 
+# 2b) Çizim sürerken menüye dönmek ve zorluğu değiştirmek çökmemeli (v1.0.4 hatası)
+u.oyunu_baslat(U.BOT)
+u.tikla(0)
+adim(3)
+u.menuye_don()
+u.menu.zorluk_degistir()
+adim(200)
+assert u.oyun is None
+print("Çizim sırasında menüye dönme: tamam")
+
 # 3) Ağ: oda aç, aynı bilgisayardan bir istemci katılır, hamleler karşılıklı iletilir
 u.menuye_don()
 u.oda_ac()

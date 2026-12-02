@@ -263,6 +263,7 @@ class Uygulama(Entity):
             self.menu.surum_yazi.text = "Oyun güncel"
 
     def menuye_don(self):
+        self._oyun_animasyonunu_durdur()
         if hasattr(self, "demo_anim"):
             self._demo_durdur()
         self._baglantiyi_kapat()
@@ -352,6 +353,7 @@ class Uygulama(Entity):
 
     # ------------------------------------------------------------ oyun akışı
     def yeni_el(self):
+        self._oyun_animasyonunu_durdur()
         self._kutlamayi_kaldir()
         self.murekkep.temizle()
         self.hud.son_panel.enabled = False
@@ -449,11 +451,21 @@ class Uygulama(Entity):
         ses.cal("kalem", 0.6, dongu=True)
         self.hud.durum.text = "Sen çiziyorsun…" if (self.mod != IKI_KISI and isaret == self.benim) else \
             f"{isaret} çiziyor…"
-        CizimAnimasyonu(self.karakter[isaret], self.murekkep, kare, isaret, self.hamle_bitti)
+        self.oyun_anim = CizimAnimasyonu(self.karakter[isaret], self.murekkep, kare, isaret, self.hamle_bitti)
+
+    def _oyun_animasyonunu_durdur(self):
+        """Yarıda kalan çizimi durdurur (menüye dönünce ya da yeni el başlayınca)."""
+        if getattr(self, "oyun_anim", None) is not None:
+            destroy(self.oyun_anim)
+            self.oyun_anim = None
+        ses.durdur("kalem")
 
     def hamle_bitti(self):
         ses.durdur("kalem")
+        self.oyun_anim = None
         self.animasyon = False
+        if self.oyun is None:  # çizim sürerken menüye dönülmüş
+            return
         if self.oyun.bitti:
             self.el_bitti()
             return
