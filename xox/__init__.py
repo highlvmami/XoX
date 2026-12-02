@@ -1,3 +1,3 @@
 """XOX 3D - iki karakterin karşılıklı oynadığı Tic-Tac-Toe."""
 
-__version__ = "1.0.5"
+__version__ = "1.0.6"

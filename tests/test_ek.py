@@ -61,3 +61,24 @@ def test_otomatik_guncelleme_ayni_surumu_en_fazla_iki_kez_dener(tmp_path):
     assert otomatik_deneme_izni("v2.0.0", dosya)
     assert not otomatik_deneme_izni("v2.0.0", dosya)   # döngüye girmez
     assert otomatik_deneme_izni("v2.0.1", dosya)        # daha yeni sürüm yine denenir
+
+
+def test_port_doluysa_oda_yedek_portta_acilir_ve_katilan_bulur():
+    from xox.ag import Istemci, Sunucu, sunucu_ac
+    dolu = Sunucu(port=0, host="127.0.0.1")              # ilk portu başka bir program tutuyor gibi
+    bos = Sunucu(port=0, host="127.0.0.1")
+    bos_port = bos.port
+    bos.kapat()
+    portlar = (dolu.port, bos_port)
+    sunucu = sunucu_ac(portlar, host="127.0.0.1")
+    try:
+        assert sunucu.port == bos_port
+        sunucu.baglanti_bekle()
+        dolu.baglanti_bekle()
+        istemci = Istemci()
+        # dolu port bağlantıyı kabul eder ama oyun değildir; port yazılınca doğrudan oraya bağlanır
+        assert istemci.herhangi_porta_baglan(f"127.0.0.1:{bos_port}") == bos_port
+        istemci.kapat()
+    finally:
+        sunucu.kapat()
+        dolu.kapat()

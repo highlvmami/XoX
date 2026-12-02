@@ -13,7 +13,7 @@ from ursina import (Button, Entity, InputField, Text, Ursina, Vec3, application,
                     color, destroy, invoke, mouse, time, window)
 
 from . import __version__, guncelleme, pencere, ses  # noqa: E402
-from .ag import VARSAYILAN_PORT, Istemci, Sunucu, yerel_ip  # noqa: E402
+from .ag import VARSAYILAN_PORT, Istemci, sunucu_ac, yerel_ip  # noqa: E402
 from .cizim import TAHTA_Y  # noqa: E402
 from .kutlama import Kutlama  # noqa: E402
 from .oyun import Oyun  # noqa: E402
@@ -141,7 +141,7 @@ class Menu(Entity):
         Text(parent=self.katil_panel, text="Odayı açan bilgisayarın IP adresi:", position=(0.22, 0.07),
              origin=(0, 0), scale=0.9, color=color.light_gray)
         self.ip = InputField(parent=self.katil_panel, default_value="192.168.", position=(0.22, 0.0),
-                             scale=(0.5, 0.06), limit_content_to="0123456789.")
+                             scale=(0.5, 0.06), limit_content_to="0123456789.:")
         dugme("Bağlan", -0.1, YESIL, 0.1, genislik=0.22, parent=self.katil_panel,
               on_click=lambda: self.u.odaya_katil(self.ip.text.strip()))
         dugme("Vazgeç", -0.1, color.hex("#495057"), 0.34, genislik=0.22, parent=self.katil_panel,
@@ -299,19 +299,20 @@ class Uygulama(Entity):
     def oda_ac(self):
         ses.cal("tikla")
         try:
-            sunucu = Sunucu(VARSAYILAN_PORT)
+            sunucu = sunucu_ac()
         except OSError as hata:
-            Bildirim(f"Oda açılamadı (port {VARSAYILAN_PORT} kullanımda olabilir)\n{hata}", color.hex("#FF8787"), 4)
+            Bildirim(f"Oda açılamadı, hiçbir port açılamadı\n{hata}", color.hex("#FF8787"), 5)
             return
         sunucu.baglanti_bekle()
+        adres = yerel_ip() if sunucu.port == VARSAYILAN_PORT else f"{yerel_ip()}:{sunucu.port}"
         self.baglanti = sunucu
         self.menu.enabled = False
         self._bekleme_goster(f"Oda açıldı!\n\nArkadaşın 'Odaya Katıl' deyip şu IP'yi yazsın:\n\n"
-                             f"{yerel_ip()}\n\n(Port {VARSAYILAN_PORT}, aynı ağda olmalısınız)\n\nRakip bekleniyor…")
+                             f"{adres}\n\n(Aynı ağda olmalısınız)\n\nRakip bekleniyor…")
 
     def odaya_katil(self, ip):
         ses.cal("tikla")
-        if not ip or ip.count(".") != 3:
+        if not ip or ip.partition(":")[0].count(".") != 3:
             Bildirim("Geçerli bir IP adresi yazın (ör. 192.168.1.25)", color.hex("#FF8787"))
             return
         self.menu.enabled = False
@@ -320,7 +321,7 @@ class Uygulama(Entity):
 
         def baglan():
             try:
-                istemci.baglan(ip, VARSAYILAN_PORT)
+                istemci.herhangi_porta_baglan(ip)
                 self._baglanma_sonucu = ("tamam", istemci)
             except OSError as hata:
                 self._baglanma_sonucu = ("hata", hata)

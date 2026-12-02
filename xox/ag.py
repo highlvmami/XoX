@@ -10,11 +10,15 @@ Oyunu kuran (sunucu) X, katılan (istemci) O olur.
 """
 
 import json
+import os
 import queue
 import socket
 import threading
 
 VARSAYILAN_PORT = 5050
+# Windows bazen bir portu ayırır (Hyper-V/WSL) ya da başka program kullanır (WinError 10013/10048).
+# Bu durumda oda sırayla bu yedek portlarda açılır; katılan taraf da aynı sırayla dener.
+PORTLAR = (5050, 50505, 47474, 38383, 27272, 61616)
 
 
 def yerel_ip():
@@ -91,7 +95,8 @@ class Sunucu(Baglanti):
     def __init__(self, port=VARSAYILAN_PORT, host="0.0.0.0"):
         super().__init__()
         self.dinleyici = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.dinleyici.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name != "nt":  # Windows'ta SO_REUSEADDR portu başka programla paylaştırır, kullanma
+            self.dinleyici.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.dinleyici.bind((host, port))
         self.dinleyici.listen(1)
         self.port = self.dinleyici.getsockname()[1]
@@ -118,3 +123,28 @@ class Istemci(Baglanti):
     def baglan(self, ip, port=VARSAYILAN_PORT, zaman_asimi=5):
         sock = socket.create_connection((ip, port), timeout=zaman_asimi)
         self._dinlemeye_basla(sock)
+
+    def herhangi_porta_baglan(self, adres, portlar=PORTLAR, zaman_asimi=2.5):
+        """'192.168.1.5' ya da '192.168.1.5:50505' alır; port yazılmadıysa yedek portları
+        sırayla dener. Bağlandığı portu döndürür."""
+        ip, _, port = adres.strip().partition(":")
+        denenecek = [int(port)] if port else list(portlar)
+        son_hata = None
+        for p in denenecek:
+            try:
+                self.baglan(ip, p, zaman_asimi)
+                return p
+            except OSError as hata:
+                son_hata = hata
+        raise son_hata
+
+
+def sunucu_ac(portlar=PORTLAR, host="0.0.0.0"):
+    """Sırayla portları dener, ilk açılabilen portta odayı açar."""
+    son_hata = None
+    for p in portlar:
+        try:
+            return Sunucu(p, host)
+        except OSError as hata:
+            son_hata = hata
+    raise son_hata

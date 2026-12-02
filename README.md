@@ -33,7 +33,7 @@ Kazanınca konfeti yağar, havai fişekler patlar, kazanan karakter dans eder, k
 ### Ağ üzerinden oynamak
 
 - İki bilgisayar aynı ağda (aynı Wi-Fi / aynı LAN) olmalı.
-- Biri **Oda Aç**, diğeri **Odaya Katıl** der ve ekrandaki IP'yi yazar. Port: **5050** (TCP).
+- Biri **Oda Aç**, diğeri **Odaya Katıl** der ve ekrandaki adresi yazar. Port normalde **5050** (TCP); Windows bu portu ayırmışsa oyun yedek bir porta geçer ve ekranda `IP:port` olarak gösterir.
 - Windows Güvenlik Duvarı ilk açılışta izin sorarsa **İzin ver** de.
 
 ## Kontroller

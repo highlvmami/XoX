@@ -75,7 +75,7 @@ print("Çizim sırasında menüye dönme: tamam")
 u.menuye_don()
 u.oda_ac()
 rakip = Istemci()
-rakip.baglan("127.0.0.1", 5050)
+rakip.baglan("127.0.0.1", u.baglanti.port)
 bekle(lambda: u.mod == U.AG)
 assert rakip.gelenler.get(timeout=2)["tip"] == "ayar"
 u.tikla(4)
